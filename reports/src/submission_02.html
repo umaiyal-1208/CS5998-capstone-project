@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Predicting Credit Default from Customer Statement Histories - Milestone 2: Technical Checkpoint</title>
+<meta name="author" content="Umaiyal S">
+<!--
+  Source of reports/Submission_02_Technical_Checkpoint.pdf.
+  Figures come from docs/figures/ (scripts/make_figures.py); numbers from docs/*.md.
+  To rebuild the PDF on Windows:
+    "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --no-pdf-header-footer
+      --print-to-pdf="reports\Submission_02_Technical_Checkpoint.pdf" reports\src\submission_02.html
+-->
+<style>
+  @page {
+    size: A4;
+    margin: 20mm 20mm 20mm 20mm;
+    @bottom-center { content: counter(page); font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 9pt; color: #555; }
+  }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1a1a1a; margin: 0; }
+  h1 { font-size: 19pt; margin: 0 0 4pt; line-height: 1.2; }
+  .subtitle { font-size: 12pt; margin: 0 0 10pt; color: #333; }
+  .meta { font-size: 10pt; margin: 0 0 2pt; }
+  .meta a { color: #1b5fb0; }
+  .todo { background: #fff3cd; padding: 0 3pt; }
+  header { border-bottom: 1.5pt solid #14213d; padding-bottom: 10pt; margin-bottom: 14pt; }
+  h2 { font-size: 14pt; margin: 18pt 0 6pt; color: #14213d; break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 12pt 0 4pt; color: #14213d; break-after: avoid; }
+  p { margin: 0 0 7pt; }
+  ul { margin: 0 0 8pt; padding-left: 16pt; }
+  li { margin: 0 0 3pt; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.5pt; margin: 2pt 0 10pt; break-inside: avoid; }
+  th, td { border: 0.75pt solid #9aa3b2; padding: 3pt 5pt; text-align: left; vertical-align: top; }
+  th { background: #e9eef6; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  tr.best td { font-weight: bold; }
+  .cap { font-size: 9.5pt; font-style: italic; color: #333; margin: 2pt 0 4pt; break-after: avoid; }
+  figure { margin: 6pt 0 12pt; break-inside: avoid; text-align: center; }
+  figure img { max-width: 100%; }
+  figcaption { font-size: 9.5pt; font-style: italic; color: #333; text-align: left; margin-top: 4pt; }
+  .page-break { break-before: page; }
+  pre { font-family: Consolas, "Courier New", monospace; font-size: 9pt; background: #f4f6f9; border: 0.75pt solid #d5dae3; padding: 6pt 8pt; margin: 0 0 8pt; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<header>
+<h1>Predicting Credit Default from Customer Statement Histories</h1>
+<p class="subtitle">CS5998 Capstone · Milestone 2: Technical Checkpoint</p>
+<p class="meta"><b>Umaiyal S</b> · 268507H · MSc in Data Science and Artificial Intelligence, University of Moratuwa</p>
+<p class="meta">Code: <a href="https://github.com/umaiyal-1208/CS5998-capstone-project">https://github.com/umaiyal-1208/CS5998-capstone-project</a></p>
+<p class="meta">Demo video: <a href="https://drive.google.com/file/d/1Jx52r0UyJkwTCpatjRj99aWam9Q-dw0q/view?usp=sharing">https://drive.google.com/file/d/1Jx52r0UyJkwTCpatjRj99aWam9Q-dw0q/view?usp=sharing</a></p>
+</header>
+
+<h2>1. Scope and feasibility</h2>
+
+<h3>1.1 Locked scope</h3>
+<ul>
+  <li><b>Task:</b> predict whether a credit-card customer fails to pay the amount due within 120 days of their latest statement (binary classification), from up to 13 monthly statements.</li>
+  <li><b>Question:</b> does the <i>order</i> of the statements carry signal that summary features miss? Sequence models that read the statements in order (GRU, then Transformer) are compared with a strong LightGBM on aggregated features.</li>
+  <li><b>Data:</b> American Express – Default Prediction (Kaggle, 2022), through the community integer-dtype Parquet copy: 5,531,451 statements, 458,913 labelled customers, 188 features.</li>
+  <li><b>Evaluation:</b> customer-level 70/15/15 split, stratified on the target. The competition metric with bootstrap 95% confidence intervals, and paired bootstrap tests for differences between models. The test set is held out until the final milestone.</li>
+  <li><b>Done for this checkpoint:</b> data audit, split, tested metric, exploratory analysis, summary features, two baselines (logistic regression and LightGBM), sequence preprocessing, the first improved model (GRU) and a GRU + LightGBM blend.</li>
+</ul>
+
+<h3>1.2 Changes from the Project Definition</h3>
+<p class="cap">Table 1. Where the work differs from the submitted Project Definition.</p>
+<table>
+  <tr><th style="width:16%">Item</th><th style="width:26%">Project Definition</th><th style="width:28%">Now</th><th>Reason</th></tr>
+  <tr><td>Feature count</td><td>190 features</td><td>188 features</td><td>The 190 columns include the customer ID and statement date.</td></tr>
+  <tr><td>Consistency check</td><td>Compare the Parquet copy with a sample of the 16 GB raw CSV</td><td>Row, customer and label counts checked against the published figures</td><td>They match exactly, and the labels come from the competition itself, so the CSV adds no further check.</td></tr>
+  <tr><td>Missing values</td><td>Study missing-value patterns</td><td>Done, and -1 found to be the missing code in integer columns</td><td>Counting only NaN undercounts badly (12 against 23 Delinquency columns over 50% missing).</td></tr>
+  <tr><td>Compute</td><td>Free Colab or Kaggle GPU</td><td>Laptop CPU (4 threads, 16 GB RAM)</td><td>Everything fits after memory work (float32/float16, preallocated arrays); the GRU trains in 41 minutes.</td></tr>
+  <tr><td>Aggregation</td><td>PySpark</td><td>pandas for now; PySpark in the final milestone</td><td>pandas was faster to verify. The PySpark version will be checked against it.</td></tr>
+  <tr><td>LightGBM tuning</td><td>Tuned with Optuna</td><td>Fixed, reasonable settings; Optuna in the final milestone</td><td>A fair first baseline; tuning will be applied to LightGBM and the sequence models alike.</td></tr>
+</table>
+
+<h3>1.3 Milestone 2 requirements</h3>
+<p class="cap">Table 2. Where each requirement is covered.</p>
+<table>
+  <tr><th style="width:38%">Requirement</th><th>Where</th></tr>
+  <tr><td>Data preprocessing completed</td><td>Section 3; <code>scripts/audit_data.py</code>, <code>make_split.py</code>, <code>build_features.py</code>, <code>build_sequences.py</code></td></tr>
+  <tr><td>Exploratory data analysis</td><td>Section 4; <code>docs/eda.md</code>, <code>scripts/make_figures.py</code></td></tr>
+  <tr><td>Baseline + improved method implemented</td><td>Sections 5 and 6; <code>scripts/train_baselines.py</code>, <code>scripts/train_gru.py</code></td></tr>
+  <tr><td>System architecture diagram</td><td>Section 2, Figure 1 (also in the repository README)</td></tr>
+  <tr><td>Code link and demo video</td><td>Links at the top of this report</td></tr>
+</table>
+
+<h3>1.4 Feasibility</h3>
+<ul>
+  <li><b>Technically demonstrated:</b> the pipeline runs end to end, from download to scored models, on a laptop. Every step is a script with a fixed seed (5998), and each writes a document with its measured results.</li>
+  <li><b>The signal is there:</b> defaulters drift away from non-defaulters over the 13 months (Figure 3), and a blend of the GRU with LightGBM beats LightGBM by +0.0038 (95% CI +0.0011 to +0.0060).</li>
+  <li><b>Main remaining risk:</b> on its own the GRU is still 0.0048 below LightGBM, the risk the Project Definition named. The Transformer, tuning and the ensemble address it, and a negative answer still answers the research question.</li>
+</ul>
+
+<h2>2. System architecture</h2>
+
+<figure>
+<svg viewBox="0 0 1000 500" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="#555" stroke-width="2" marker-end="url(#arr)">
+    <path d="M140,205 H168"/>
+    <path d="M300,205 H328"/>
+    <path d="M460,205 H480 V80 H498"/>
+    <path d="M460,205 H480 V340 H498"/>
+    <path d="M650,80 H688"/>
+    <path d="M650,340 H688"/>
+    <path d="M830,80 H845 V165 H858"/>
+    <path d="M830,340 H845 V165 H858"/>
+    <path d="M925,200 V428"/>
+    <path d="M760,380 V428"/>
+    <path d="M395,240 V298" stroke-dasharray="6 4"/>
+  </g>
+  <g stroke-width="2">
+    <rect x="10" y="165" width="130" height="80" rx="8" fill="#eef2f8" stroke="#14213d"/>
+    <rect x="170" y="165" width="130" height="80" rx="8" fill="#fcfcfa" stroke="#9aa3b2"/>
+    <rect x="330" y="165" width="130" height="80" rx="8" fill="#fcfcfa" stroke="#9aa3b2"/>
+    <rect x="500" y="40" width="150" height="80" rx="8" fill="#fcfcfa" stroke="#9aa3b2"/>
+    <rect x="500" y="300" width="150" height="80" rx="8" fill="#fcfcfa" stroke="#9aa3b2"/>
+    <rect x="690" y="40" width="140" height="80" rx="8" fill="#eaf3fd" stroke="#257de0"/>
+    <rect x="690" y="300" width="140" height="80" rx="8" fill="#eaf3fd" stroke="#257de0"/>
+    <rect x="860" y="130" width="130" height="70" rx="8" fill="#fff4ec" stroke="#f47230"/>
+    <rect x="330" y="300" width="130" height="70" rx="8" fill="#ffffff" stroke="#8a94a6" stroke-dasharray="6 4"/>
+    <rect x="500" y="430" width="490" height="60" rx="8" fill="#eef2f8" stroke="#14213d"/>
+    <rect x="10" y="300" width="290" height="190" rx="8" fill="#ffffff" stroke="#8a94a6" stroke-dasharray="6 4"/>
+  </g>
+  <g fill="#1a1a1a" text-anchor="middle">
+    <text x="75" y="192" font-weight="700">Kaggle data</text>
+    <text x="75" y="212">5.5M statements</text>
+    <text x="75" y="231">459k customers</text>
+
+    <text x="235" y="192" font-weight="700">Audit</text>
+    <text x="235" y="212">counts match;</text>
+    <text x="235" y="231">-1 = missing</text>
+
+    <text x="395" y="192" font-weight="700">Customer split</text>
+    <text x="395" y="212">70 / 15 / 15,</text>
+    <text x="395" y="231">stratified</text>
+
+    <text x="575" y="67" font-weight="700">Summary features</text>
+    <text x="575" y="87">1,085 per customer</text>
+    <text x="575" y="106">last, mean, std, …</text>
+
+    <text x="575" y="327" font-weight="700">Sequences</text>
+    <text x="575" y="347">13 months × 289</text>
+    <text x="575" y="366">+ categories + mask</text>
+
+    <text x="760" y="67" font-weight="700">Baselines</text>
+    <text x="760" y="87">Logistic regression</text>
+    <text x="760" y="106">LightGBM</text>
+
+    <text x="760" y="327" font-weight="700">GRU</text>
+    <text x="760" y="347">embeddings,</text>
+    <text x="760" y="366">2-layer GRU</text>
+
+    <text x="925" y="160" font-weight="700">Blend</text>
+    <text x="925" y="180">mean rank</text>
+
+    <text x="395" y="330" font-weight="700">Test set</text>
+    <text x="395" y="350">held out</text>
+
+    <text x="745" y="455" font-weight="700">Evaluation: competition metric (20× weight), bootstrap 95% CIs</text>
+    <text x="745" y="475">same 68,837 validation customers → results in docs/*.md</text>
+
+    <text x="155" y="328" font-weight="700">Planned for the final milestone</text>
+    <text x="155" y="356">Transformer encoder, Optuna,</text>
+    <text x="155" y="378">tuned ensemble</text>
+    <text x="155" y="400">SHAP, integrated gradients,</text>
+    <text x="155" y="422">MC dropout</text>
+    <text x="155" y="444">PySpark aggregation</text>
+    <text x="155" y="466">FastAPI + Streamlit service</text>
+  </g>
+</svg>
+<figcaption>Figure 1. Pipeline from the raw data to scored models. Each box is one script, and each script reads only what the previous one wrote. Solid boxes are built; dashed boxes are held out (the test set) or planned for the final milestone.</figcaption>
+</figure>
+
+<p><b>Design principles.</b></p>
+<ul>
+  <li><b>No leakage across customers.</b> The split is by customer, so no customer’s statements appear in two sets. Every fitted step (medians, scalers, missing flags, one-hot encoders) is fitted on training customers only.</li>
+  <li><b>One validation set for every model.</b> All models are scored on exactly the same 68,837 customers with the same metric, so differences can be tested with a paired bootstrap.</li>
+  <li><b>The test set is touched once.</b> Early stopping and model selection use validation only; the test set is scored once per final model, at the end.</li>
+  <li><b>Measured, documented steps.</b> Each script writes a Markdown document with its output in <code>docs/</code>, and small commits show how the work developed.</li>
+</ul>
+
+<h2>3. Data and preprocessing</h2>
+
+<h3>3.1 Source</h3>
+<p class="cap">Table 3. Data sources.</p>
+<table>
+  <tr><th style="width:30%">Source</th><th>Content</th><th class="n">Size</th></tr>
+  <tr><td>American Express – Default Prediction (Kaggle competition)</td><td>Labels (<code>train_labels.csv</code>): 1 if the customer did not pay within 120 days of the latest statement</td><td class="n">458,913 rows</td></tr>
+  <tr><td>AMEX data, integer dtypes, Parquet (raddar on Kaggle)</td><td>Monthly statements, March 2017 to March 2018: customer ID, date and 188 anonymised features in five families (Delinquency 96, Balance 40, Risk 28, Spend 21, Payment 3); 11 categorical</td><td class="n">5,531,451 rows<br>1.5 GB on disk</td></tr>
+</table>
+
+<h3>3.2 Audit: problems found and handled</h3>
+<p><code>scripts/audit_data.py</code> checks the data before any modelling (<code>docs/data-audit.md</code>).</p>
+<ul>
+  <li><b>The copy is complete.</b> Rows, customers, columns and labels match the published figures exactly. Every customer has exactly one label, there are no duplicate (customer, date) rows, and each customer’s rows are in date order.</li>
+  <li><b>Missing values are coded two ways.</b> Float columns use NaN, but none of the 95 integer columns contains NaN. Instead, 55 of them have a minimum of -1, which is the only negative value any integer column takes. -1 is therefore treated as missing everywhere in the pipeline.</li>
+  <li><b>The class balance is artificial.</b> 25.9% of customers default because non-defaulters were subsampled to 5%. The metric gives each non-defaulter a weight of 20 to undo this (Section 5.1).</li>
+  <li><b>Dates are strings.</b> <code>S_2</code> is parsed to a date before sorting.</li>
+</ul>
+
+<h3>3.3 Customer split</h3>
+<p class="cap">Table 4. Customer-level split (<code>scripts/make_split.py</code>, seed 5998). No customer is in two sets.</p>
+<table>
+  <tr><th>Set</th><th class="n">Customers</th><th class="n">Default rate</th><th class="n">Statements</th><th class="n">Full 13-month histories</th><th>Fingerprint (SHA-256 of IDs)</th></tr>
+  <tr><td>Train</td><td class="n">321,239</td><td class="n">25.89%</td><td class="n">3,871,490</td><td class="n">84.1%</td><td><code>2b318c0e5bc57ca3</code></td></tr>
+  <tr><td>Validation</td><td class="n">68,837</td><td class="n">25.89%</td><td class="n">830,435</td><td class="n">84.3%</td><td><code>966f4e42fde126a2</code></td></tr>
+  <tr><td>Test (held out)</td><td class="n">68,837</td><td class="n">25.89%</td><td class="n">829,526</td><td class="n">84.1%</td><td><code>03ee6bcf30b52371</code></td></tr>
+</table>
+<p>Stratifying on the target also kept history length balanced: every history length is within 0.1 percentage points across the three sets, which matters because history length predicts default (Section 4).</p>
+
+<h3>3.4 Two views of each customer</h3>
+<p class="cap">Table 5. Preprocessing for the two model families. Everything is fitted on training customers only.</p>
+<table>
+  <tr><th style="width:18%"></th><th style="width:41%">Summary features (baselines)</th><th>Sequences (GRU)</th></tr>
+  <tr><td>Script</td><td><code>build_features.py</code> (117 s)</td><td><code>build_sequences.py</code> (130 s)</td></tr>
+  <tr><td>Shape</td><td>1 row × 1,085 features per customer</td><td>13 months × 289 inputs + 11 category codes + a mask</td></tr>
+  <tr><td>Numeric features</td><td>For each of 177: last, change (last − first), mean, std, min, max. -1 becomes NaN first, so it is never averaged as a number.</td><td>Standardised with the training mean and std, clipped to ±5 (outliers would dominate the gradients). Missing set to 0.</td></tr>
+  <tr><td>Missing values</td><td>Left as NaN for LightGBM; median-imputed for logistic regression</td><td>A 0/1 missing flag for each of the 112 features with missing values in training</td></tr>
+  <tr><td>Categorical (11)</td><td>Last value and number of distinct values; one-hot for logistic regression</td><td>Codes shifted by +1 so missing becomes its own category; learned embeddings</td></tr>
+  <tr><td>History length</td><td><code>n_statements</code> feature</td><td>Padding at the end plus a mask; padded months never reach the GRU</td></tr>
+  <tr><td>Check</td><td>Spot check of aggregates against raw rows: 0 mismatches</td><td>Decoded sequences checked against raw rows: 0 mismatches; stored as float16</td></tr>
+</table>
+
+<h2>4. Exploratory data analysis</h2>
+<p>All figures are drawn by <code>scripts/make_figures.py</code> from the data and saved results (<code>docs/eda.md</code>). The main findings and what was decided from them are in Table 6.</p>
+<p class="cap">Table 6. Main findings of the exploratory analysis.</p>
+<table>
+  <tr><th style="width:24%">Finding</th><th style="width:42%">Evidence</th><th>Decision</th></tr>
+  <tr><td>Shorter histories default more</td><td>84.1% have all 13 statements and default at 23.2%; every shorter length defaults at 31.8–46.2% (Figure 2)</td><td>Keep history length visible: <code>n_statements</code> feature and a padding mask, no filling of missing months</td></tr>
+  <tr><td>Defaulters drift over time</td><td>P_2 falls from 0.44 to 0.33 and B_9 rises from 0.37 to 0.48 for defaulters, while non-defaulters stay flat (Figure 3)</td><td>The order carries signal: add change/min/max features for the baselines, and read the sequence directly with the GRU</td></tr>
+  <tr><td>-1 is a missing code</td><td>0 integer columns hold NaN; 55 have -1 as their only negative value</td><td>Treat -1 as missing everywhere</td></tr>
+  <tr><td>Missing values are concentrated</td><td>122 of 188 features have some missing; 30 are over 50% missing, 23 of them Delinquency; D_134–D_138 all at 96.5% (Figure 4)</td><td>Drop nothing yet (missing may be informative); NaN for LightGBM, missing flags for the GRU</td></tr>
+  <tr><td>Signal is in Payment and Balance</td><td>LightGBM gain: Payment 40%, Balance 26%, Delinquency 21%, Risk 7%, Spend 6% (Figure 5)</td><td>Explanations will be reported by feature family in the final milestone</td></tr>
+</table>
+
+<figure>
+<img src="../../docs/figures/default_by_history.png" style="width:78%" alt="Default rate by number of statements">
+<figcaption>Figure 2. Default rate by the number of statements in a customer’s history. Full histories default at 23.2%, below the overall 25.9%; every shorter history defaults more often.</figcaption>
+</figure>
+
+<figure>
+<img src="../../docs/figures/trajectories.png" alt="Mean P_2 and B_9 by month for defaulters and non-defaulters">
+<figcaption>Figure 3. Mean P_2 (payment) and B_9 (balance) in each of the 13 months, for customers with full histories. The groups do not just differ in level; defaulters move away over time. These are group averages, so they show that trends exist, not that every defaulter follows one.</figcaption>
+</figure>
+
+<figure>
+<img src="../../docs/figures/missing_by_family.png" style="width:82%" alt="Missing values by feature family">
+<figcaption>Figure 4. Features by share of statements missing, for each family (missing = NaN, or -1 in integer columns). Most over-50% missing features are Delinquency variables; Payment and Risk are almost complete.</figcaption>
+</figure>
+
+<h2>5. Methods: baselines and improved model</h2>
+
+<h3>5.1 Evaluation metric</h3>
+<p>All models are compared on the competition’s metric, <b>M = 0.5 × (G + D)</b>, implemented in <code>scripts/metric.py</code>:</p>
+<ul>
+  <li><b>G</b>, the normalised Gini: how well the whole ranking puts defaulters above non-defaulters (1 = perfect, 0 = random).</li>
+  <li><b>D</b>, the share of all defaulters in the 4% of customers ranked riskiest, which is how a lender uses a score.</li>
+  <li>Each non-defaulter has a weight of 20 to undo the organisers’ 5% subsampling.</li>
+</ul>
+<p>Eight unit tests (<code>tests/test_metric.py</code>) check it against a four-customer example worked by hand (G = 2/23, D = 0.5), against the organisers’ reference code on three random datasets, and on sanity properties (perfect ranking gives G = 1; random ranking gives G ≈ 0; order-preserving transforms leave M unchanged). All pass. Uncertainty is reported with 200 bootstrap resamples of the validation customers, and differences between models with a paired bootstrap on the same resamples.</p>
+
+<h3>5.2 Models compared</h3>
+<p class="cap">Table 7. Models compared in this checkpoint.</p>
+<table>
+  <tr><th style="width:20%">Model</th><th>Description</th></tr>
+  <tr><td>Logistic regression</td><td>Baseline on the 1,085 summary features: median imputation, standardisation and one-hot categories (all fitted on train), L2 penalty C = 0.1.</td></tr>
+  <tr><td>LightGBM</td><td>Baseline on the same features: learning rate 0.05, 63 leaves, min 100 samples per leaf, 30% of features per tree, bagging 0.8, L2 = 2, early stopping after 100 rounds without improvement in validation AUC (476 trees). Categorical features declared as such.</td></tr>
+  <tr><td>GRU (improved method)</td><td>Each month: 289 inputs plus a 4-dimensional embedding for each of the 11 categories → linear layer → LayerNorm → ReLU (128). Then a 2-layer GRU (hidden 128, dropout 0.2) with packed sequences, so padding never touches the hidden state. The state after the last real month → 64 → 1 logit. 249,705 parameters. AdamW (lr 1e-3, weight decay 1e-4), batch 512, gradient clipping 1.0; the learning rate halves when the validation metric stalls, and training stops after 3 epochs without improvement.</td></tr>
+  <tr><td>Blend</td><td>Mean of the GRU’s and LightGBM’s percentile ranks, equal weights, nothing tuned.</td></tr>
+</table>
+<p><b>Class imbalance.</b> As planned, class weights and undersampling were compared with plain training for both baselines (Table 8).</p>
+
+<h2>6. Results</h2>
+<p>All scores are on the same 68,837 validation customers. The test set has not been used.</p>
+
+<h3>6.1 Baselines</h3>
+<p class="cap">Table 8. Baseline results (competition metric, 95% bootstrap CI). Best in bold.</p>
+<table>
+  <tr><th>Model</th><th>Imbalance handling</th><th class="n">Score</th><th class="n">95% CI</th><th class="n">Gini</th><th class="n">Top 4%</th><th class="n">Minutes</th></tr>
+  <tr><td>Logistic regression</td><td>none</td><td class="n">0.7808</td><td class="n">0.7732–0.7870</td><td class="n">0.9173</td><td class="n">0.6442</td><td class="n">1.8</td></tr>
+  <tr><td>Logistic regression</td><td>class weights</td><td class="n">0.7795</td><td class="n">0.7727–0.7864</td><td class="n">0.9171</td><td class="n">0.6419</td><td class="n">1.6</td></tr>
+  <tr><td>Logistic regression</td><td>undersampling</td><td class="n">0.7781</td><td class="n">0.7710–0.7844</td><td class="n">0.9163</td><td class="n">0.6400</td><td class="n">0.7</td></tr>
+  <tr class="best"><td>LightGBM</td><td>none</td><td class="n">0.7907</td><td class="n">0.7849–0.7966</td><td class="n">0.9230</td><td class="n">0.6583</td><td class="n">5.7</td></tr>
+  <tr><td>LightGBM</td><td>class weights</td><td class="n">0.7879</td><td class="n">0.7816–0.7948</td><td class="n">0.9227</td><td class="n">0.6532</td><td class="n">6.2</td></tr>
+  <tr><td>LightGBM</td><td>undersampling</td><td class="n">0.7866</td><td class="n">0.7805–0.7923</td><td class="n">0.9219</td><td class="n">0.6513</td><td class="n">2.3</td></tr>
+</table>
+<ul>
+  <li><b>LightGBM is the stronger baseline, and the gap is real:</b> +0.0101 over logistic regression (paired 95% CI +0.0062 to +0.0145, ahead in all 200 resamples). 0.7907 is the score the sequence models have to beat.</li>
+  <li><b>Imbalance handling did not help.</b> The metric depends only on ranking; reweighting barely changes the order, and undersampling discards data. Plain training is used from here on.</li>
+  <li><b>History adds to the latest statement.</b> “Last” values give 50% of LightGBM’s gain; mean, min, max, change and std over the history give the other 50% (Figure 5).</li>
+</ul>
+
+<figure>
+<img src="../../docs/figures/importance_by_family.png" style="width:74%" alt="LightGBM gain by feature family">
+<figcaption>Figure 5. Share of LightGBM’s total split gain by feature family. P_2 alone accounts for about 39%. Gain shows what the model relied on, not what causes default.</figcaption>
+</figure>
+
+<h3>6.2 GRU against the baselines</h3>
+<p class="cap">Table 9. Main comparison on the same validation customers.</p>
+<table>
+  <tr><th>Model</th><th>Input</th><th class="n">Score</th><th class="n">95% CI</th><th class="n">Gini</th><th class="n">Top 4%</th></tr>
+  <tr><td>Logistic regression</td><td>1,085 summary features</td><td class="n">0.7808</td><td class="n">0.7732–0.7870</td><td class="n">0.9173</td><td class="n">0.6442</td></tr>
+  <tr><td>LightGBM</td><td>1,085 summary features</td><td class="n">0.7907</td><td class="n">0.7849–0.7966</td><td class="n">0.9230</td><td class="n">0.6583</td></tr>
+  <tr><td>GRU</td><td>raw 13-month sequences</td><td class="n">0.7862</td><td class="n">0.7779–0.7925</td><td class="n">0.9213</td><td class="n">0.6510</td></tr>
+  <tr class="best"><td>GRU + LightGBM blend</td><td>both</td><td class="n">0.7943</td><td class="n">0.7882–0.7997</td><td class="n">0.9245</td><td class="n">0.6642</td></tr>
+</table>
+
+<figure>
+<img src="../../docs/figures/model_scores.png" style="width:82%" alt="Model scores with 95% confidence intervals">
+<figcaption>Figure 6. Validation score (dot) and 95% bootstrap CI (line) for each model.</figcaption>
+</figure>
+
+<ul>
+  <li><b>On its own, the GRU does not beat LightGBM:</b> −0.0048 (paired 95% CI −0.0090 to −0.0009). Gradient boosting is very strong on tabular data, as the Project Definition expected.</li>
+  <li><b>But it gets close from raw statements alone.</b> The GRU gets no hand-built summaries, only the months in order, and already beats logistic regression on 1,085 summaries.</li>
+  <li><b>The blend beats both, and the gain is real:</b> +0.0038 over LightGBM (paired 95% CI +0.0011 to +0.0060, ahead in all 200 resamples). The blend has no tuned weights, so this is not fitted to the validation set. The two models make different mistakes, so the GRU has learned something from the order of the statements that the summaries do not capture. This is the clearest answer so far to the project’s question.</li>
+</ul>
+
+<figure>
+<img src="../../docs/figures/gru_learning_curve.png" alt="GRU learning curves">
+<figcaption>Figure 7. GRU training. Training loss falls every epoch (0.2397 → 0.2038), but the validation score peaks at epoch 6 (0.7862) and then falls: the model starts to overfit. Early stopping kept the epoch 6 weights. Each epoch takes 3–7 minutes on the CPU.</figcaption>
+</figure>
+
+<h3>6.3 Where the GRU helps and fails</h3>
+<p class="cap">Table 10. Scores by history length (no confidence intervals yet).</p>
+<table>
+  <tr><th>History</th><th class="n">Customers</th><th class="n">Default rate</th><th class="n">LightGBM</th><th class="n">GRU</th><th class="n">GRU − LightGBM</th></tr>
+  <tr><td>All 13 months</td><td class="n">58,021</td><td class="n">23.2%</td><td class="n">0.8148</td><td class="n">0.8116</td><td class="n">−0.0033</td></tr>
+  <tr><td>6 to 12 months</td><td class="n">6,912</td><td class="n">42.9%</td><td class="n">0.6812</td><td class="n">0.6719</td><td class="n">−0.0093</td></tr>
+  <tr><td>1 to 5 months</td><td class="n">3,904</td><td class="n">35.9%</td><td class="n">0.6152</td><td class="n">0.6259</td><td class="n">+0.0107</td></tr>
+</table>
+<ul>
+  <li><b>Both models are much weaker on short histories</b> (0.62–0.68 against 0.81), which is where most of the remaining error lies.</li>
+  <li><b>The GRU is ahead only for 1 to 5 statements.</b> A plausible reason is that std and change are empty or meaningless for so few statements, while the GRU simply reads what is there. The group is small, so this is a lead to test with confidence intervals, not a finding.</li>
+</ul>
+
+<h2>7. Limitations and next steps</h2>
+<h3>7.1 Limitations</h3>
+<ul>
+  <li><b>Validation scores are slightly optimistic.</b> LightGBM’s number of trees and the GRU’s best epoch were both chosen on validation. This affects both in the same way; the test set will give the unbiased comparison.</li>
+  <li><b>One seed and no tuning.</b> Neural network results vary between seeds, and neither model has been tuned yet.</li>
+  <li><b>Anonymised features.</b> Explanations can only be given by feature family, not by business meaning.</li>
+  <li><b>Ranking only.</b> The metric ignores calibration; calibration will be reported for the final models.</li>
+  <li><b>Published comparison.</b> Winning competition solutions scored about 0.81 on the private leaderboard with large ensembles; these scores are on my own held-out split, so they are not directly comparable.</li>
+</ul>
+<h3>7.2 Plan for the final milestone</h3>
+<ul>
+  <li><b>Models:</b> a Transformer encoder (each statement as a token), Optuna tuning on validation for LightGBM and the sequence models, a tuned ensemble, and several seeds.</li>
+  <li><b>Explainability and uncertainty:</b> SHAP for LightGBM, integrated gradients for the sequence model, Monte Carlo dropout.</li>
+  <li><b>Analysis:</b> drift over the 13 months with a time-aware check; customer segments with UMAP, clustering and Isolation Forest; ablations by feature family and history length; confidence intervals by history length.</li>
+  <li><b>Engineering:</b> PySpark aggregation checked against the pandas features; a FastAPI endpoint and a Streamlit dashboard.</li>
+  <li><b>Final evaluation:</b> every final model scored once on the held-out test set.</li>
+</ul>
+
+<h2>8. Reproducing the results</h2>
+<p>Python 3.10; dependencies pinned in <code>requirements.txt</code>. Developed on Windows 11 with a 4-thread CPU and 16 GB RAM, no GPU. Seeds are fixed (5998).</p>
+<pre>python scripts/download_data.py     # statements + labels from Kaggle
+python scripts/audit_data.py        # -> docs/data-audit.md
+python scripts/make_split.py        # -> docs/split.md
+python -m pytest tests -q           # metric tests (8 pass) -> docs/metric.md
+python scripts/build_features.py    # 1,085 summary features (2 min)
+python scripts/train_baselines.py   # LR + LightGBM (19 min) -> docs/baselines.md
+python scripts/build_sequences.py   # 13-month sequences (2 min)
+python scripts/train_gru.py         # GRU + comparison (41 min) -> docs/gru.md
+python scripts/make_figures.py      # figures -> docs/eda.md</pre>
+
+</body>
+</html>
