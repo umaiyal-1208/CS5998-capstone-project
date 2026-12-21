@@ -308,7 +308,7 @@ def mc_gru(model, tx, tcat, tlen, ty, tids) -> None:
     ax.set_xlabel("Customers split into fifths by MC dropout spread")
     ax.set_ylabel("Wrong at a 0.5 cut-off (%)")
     ax.grid(axis="x", visible=False)
-    ax.set_title("GRU: the less certain it is, the more often it is wrong")
+    ax.set_title("GRU: less certain customers are wrong more often, but they sit near 50% risk")
     save(fig, "mc_dropout_error.png")
 
 
